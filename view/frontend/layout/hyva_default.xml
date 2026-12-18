@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<!--
+/**
+ * Copyright © Mage2Expert. All rights reserved.
+ */
+-->
+<page xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:noNamespaceSchemaLocation="urn:magento:framework:View/Layout/etc/page_configuration.xsd">
+    <body>
+        <!-- Hyvä has no "header.links" list: add the link to its customer menu instead -->
+        <referenceBlock name="quickorder-link" remove="true"/>
+        <referenceBlock name="mage2expert.quickorder.header_link_order" remove="true"/>
+        <referenceBlock name="header.customer.logged.in.links">
+            <block class="Mage2Expert\QuickOrder\Block\Link"
+                   name="mage2expert.quickorder.header.link.hyva"
+                   template="Mage2Expert_HyvaCompatQuickOrder::hyva/header-link.phtml">
+                <arguments>
+                    <argument name="sort_order" xsi:type="number">1550</argument>
+                </arguments>
+            </block>
+        </referenceBlock>
+        <referenceBlock name="header.customer.logged.out.links">
+            <block class="Mage2Expert\QuickOrder\Block\Link"
+                   name="mage2expert.quickorder.header.link.hyva.guest"
+                   template="Mage2Expert_HyvaCompatQuickOrder::hyva/header-link.phtml">
+                <arguments>
+                    <argument name="sort_order" xsi:type="number">35</argument>
+                </arguments>
+            </block>
+        </referenceBlock>
+    </body>
+</page>

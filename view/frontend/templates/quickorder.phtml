@@ -1,0 +1,1118 @@
+<?php
+/**
+ * Copyright © Mage2Expert. All rights reserved.
+ *
+ * Hyvä version of Mage2Expert_QuickOrder::quickorder.phtml.
+ * Replaces the RequireJS widget (Mage2Expert_QuickOrder/js/quickorder) with a CSP-safe Alpine.js
+ * component. All searching, option resolving, CSV/SKU import and add-to-cart requests go to the base
+ * module's controllers unchanged.
+ */
+declare(strict_types=1);
+
+use Hyva\Theme\Model\ViewModelRegistry;
+use Hyva\Theme\ViewModel\HyvaCsp;
+use Hyva\Theme\ViewModel\LucideIcons;
+use Magento\Framework\Escaper;
+use Magento\Framework\View\Element\Template;
+use Mage2Expert\QuickOrder\ViewModel\ConfigProvider;
+
+/** @var Template $block */
+/** @var Escaper $escaper */
+/** @var ViewModelRegistry $viewModels */
+/** @var HyvaCsp $hyvaCsp */
+/** @var ConfigProvider $viewModel */
+$viewModel = $block->getViewModel();
+/** @var LucideIcons $lucideIcons */
+$lucideIcons = $viewModels->require(LucideIcons::class);
+?>
+<div class="mage2expert-quickorder mb-8"
+     id="quickorder-page"
+     x-data="mage2expertQuickOrder"
+     data-config="<?= $escaper->escapeHtmlAttr($viewModel->getConfigJson()) ?>">
+    <div class="card p-4 md:p-6">
+        <p class="mb-4 text-gray-700">
+            <?= $escaper->escapeHtml(
+                __('Search for products by SKU or name, set quantities and add everything to your cart at once.')
+            ) ?>
+        </p>
+
+        <div class="mb-4" x-ref="messages" aria-live="polite"></div>
+
+        <div class="hidden md:grid md:grid-cols-[4rem_minmax(0,1fr)_9rem_8rem_8rem_2.5rem] gap-3 border-b
+                    border-gray-300 pb-2 text-sm font-semibold text-gray-600">
+            <span></span>
+            <span><?= $escaper->escapeHtml(__('Product')) ?></span>
+            <span><?= $escaper->escapeHtml(__('Qty')) ?></span>
+            <span><?= $escaper->escapeHtml(__('Price')) ?></span>
+            <span><?= $escaper->escapeHtml(__('Subtotal')) ?></span>
+            <span></span>
+        </div>
+
+        <div class="divide-y divide-gray-200" x-ref="rows"></div>
+
+        <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap gap-2">
+                <button type="button" class="btn btn-secondary" x-ref="addRowButton" x-on:click="onAddRow">
+                    <?= $lucideIcons->plusHtml('', 18, 18, ['aria-hidden' => 'true']) ?>
+                    <span><?= $escaper->escapeHtml(__('Add Row')) ?></span>
+                </button>
+                <button type="button" class="btn" x-on:click="clearRows">
+                    <span><?= $escaper->escapeHtml(__('Clear All')) ?></span>
+                </button>
+            </div>
+            <?php if ($viewModel->isShowCsvImport()): ?>
+                <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" class="btn" x-on:click="downloadSampleCsv">
+                        <?= $lucideIcons->downloadHtml('', 18, 18, ['aria-hidden' => 'true']) ?>
+                        <span><?= $escaper->escapeHtml(__('Download Sample CSV')) ?></span>
+                    </button>
+                    <label class="btn btn-secondary cursor-pointer" for="quickorder-csv-input">
+                        <?= $lucideIcons->uploadHtml('', 18, 18, ['aria-hidden' => 'true']) ?>
+                        <span><?= $escaper->escapeHtml(__('Upload CSV')) ?></span>
+                    </label>
+                    <input type="file"
+                           id="quickorder-csv-input"
+                           class="sr-only"
+                           accept=".csv,text/csv"
+                           x-on:change="onCsvSelected"/>
+                </div>
+            <?php endif; ?>
+        </div>
+
+        <?php if ($viewModel->isShowSkuTextarea()): ?>
+            <div class="mt-6">
+                <label class="mb-1 block font-medium" for="quickorder-sku-textarea">
+                    <?= $escaper->escapeHtml(__('Paste SKUs (comma separated) to add them to the grid')) ?>
+                </label>
+                <div class="flex flex-col gap-2 sm:flex-row sm:items-start">
+                    <textarea id="quickorder-sku-textarea"
+                              class="form-textarea w-full"
+                              rows="2"
+                              x-ref="skuTextarea"
+                              placeholder="<?= $escaper->escapeHtmlAttr(__('e.g. 24-MB01, 24-MB04, 24-MB03')) ?>"
+                    ></textarea>
+                    <button type="button" class="btn btn-primary" x-on:click="addSkusFromText">
+                        <span><?= $escaper->escapeHtml(__('Add')) ?></span>
+                    </button>
+                </div>
+            </div>
+        <?php endif; ?>
+
+        <div class="mt-6 flex flex-col gap-4 border-t border-gray-300 pt-4 md:flex-row md:items-center
+                    md:justify-between">
+            <div class="text-lg">
+                <span class="font-semibold"><?= $escaper->escapeHtml(__('Order Total')) ?></span>
+                <span class="ml-2 font-bold" x-ref="grandTotal">-</span>
+            </div>
+            <div class="flex flex-wrap gap-2">
+                <button type="button" class="btn btn-secondary" x-ref="addToCartButton" x-on:click="addToCart">
+                    <span><?= $escaper->escapeHtml(__('Add to Cart')) ?></span>
+                </button>
+                <button type="button"
+                        class="btn btn-primary"
+                        x-ref="addToCartCheckoutButton"
+                        x-on:click="addToCartAndCheckout">
+                    <span><?= $escaper->escapeHtml(__('Add to Cart & Checkout')) ?></span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <dialog class="mage2expert-quickorder-modal w-full max-w-lg rounded-lg p-0 shadow-xl"
+            x-ref="optionsModal"
+            aria-labelledby="quickorder-options-title"
+            x-on:close="onOptionsModalClosed">
+        <div class="flex items-center justify-between border-b border-gray-200 px-5 py-3">
+            <h2 id="quickorder-options-title" class="text-lg font-semibold">
+                <?= $escaper->escapeHtml(__('Select Options')) ?>
+            </h2>
+            <button type="button"
+                    class="p-1"
+                    x-on:click="closeOptionsModal"
+                    aria-label="<?= $escaper->escapeHtmlAttr(__('Close')) ?>">
+                <?= $lucideIcons->xHtml('', 22, 22, ['aria-hidden' => 'true']) ?>
+            </button>
+        </div>
+        <div class="max-h-[60vh] overflow-y-auto px-5 py-4">
+            <p class="mb-3 font-medium" x-ref="modalProduct"></p>
+            <div class="space-y-4" x-ref="modalOptions"></div>
+            <p class="mt-3 text-sm text-red-700" x-ref="modalMessage" role="alert"></p>
+        </div>
+        <div class="flex justify-end gap-2 border-t border-gray-200 px-5 py-3">
+            <button type="button" class="btn" x-on:click="closeOptionsModal">
+                <?= $escaper->escapeHtml(__('Cancel')) ?>
+            </button>
+            <button type="button" class="btn btn-primary" x-on:click="acceptOptions">
+                <?= $escaper->escapeHtml(__('Add to Row')) ?>
+            </button>
+        </div>
+    </dialog>
+
+    <?php /* Row markup, cloned by the component (no Alpine directives inside) */ ?>
+    <template x-ref="rowTemplate">
+        <div class="mage2expert-quickorder-row grid grid-cols-[4rem_minmax(0,1fr)] gap-3 py-3
+                    md:grid-cols-[4rem_minmax(0,1fr)_9rem_8rem_8rem_2.5rem] md:items-start">
+            <div class="row-span-4 md:row-span-1">
+                <span class="flex h-16 w-16 items-center justify-center overflow-hidden rounded border
+                             border-gray-200 bg-gray-50">
+                    <img data-role="thumb-img" src="" alt="" class="max-h-full max-w-full object-contain" hidden>
+                </span>
+            </div>
+            <div class="min-w-0">
+                <div class="relative">
+                    <input type="text"
+                           class="form-input w-full"
+                           data-role="product-input"
+                           autocomplete="off"
+                           role="combobox"
+                           aria-autocomplete="list"
+                           aria-expanded="false"
+                           aria-label="<?= $escaper->escapeHtmlAttr(__('Enter SKU or product name')) ?>"
+                           placeholder="<?= $escaper->escapeHtmlAttr(__('Enter SKU or product name')) ?>">
+                    <ul class="absolute left-0 right-0 z-20 mt-1 max-h-80 overflow-y-auto rounded border
+                               border-gray-200 bg-white shadow-lg"
+                        data-role="suggestions"
+                        role="listbox"
+                        hidden></ul>
+                </div>
+                <div class="mt-1 flex flex-wrap gap-x-3 text-sm text-gray-600" data-role="row-options" hidden></div>
+                <div class="mt-1 flex flex-wrap items-center gap-2">
+                    <button type="button" class="btn btn-secondary px-3 py-1 text-sm" data-role="select-options" hidden>
+                        <?= $lucideIcons->slidersHorizontalHtml('', 16, 16, ['aria-hidden' => 'true']) ?>
+                        <span><?= $escaper->escapeHtml(__('Select Options')) ?></span>
+                    </button>
+                    <span class="text-sm text-red-700" data-role="row-warning" hidden></span>
+                </div>
+            </div>
+            <div class="col-start-2 md:col-start-auto">
+                <span class="mr-2 text-sm text-gray-600 md:hidden"><?= $escaper->escapeHtml(__('Qty')) ?></span>
+                <div class="inline-flex items-stretch">
+                    <button type="button"
+                            class="btn rounded-r-none px-2"
+                            data-role="qty-decrease"
+                            disabled
+                            aria-label="<?= $escaper->escapeHtmlAttr(__('Decrease quantity')) ?>">
+                        <?= $lucideIcons->minusHtml('', 16, 16, ['aria-hidden' => 'true']) ?>
+                    </button>
+                    <input type="number"
+                           class="form-input w-16 rounded-none text-center"
+                           data-role="qty-input"
+                           min="0"
+                           step="1"
+                           value="1"
+                           disabled
+                           aria-label="<?= $escaper->escapeHtmlAttr(__('Qty')) ?>">
+                    <button type="button"
+                            class="btn rounded-l-none px-2"
+                            data-role="qty-increase"
+                            disabled
+                            aria-label="<?= $escaper->escapeHtmlAttr(__('Increase quantity')) ?>">
+                        <?= $lucideIcons->plusHtml('', 16, 16, ['aria-hidden' => 'true']) ?>
+                    </button>
+                </div>
+            </div>
+            <div class="col-start-2 md:col-start-auto">
+                <span class="mr-2 text-sm text-gray-600 md:hidden"><?= $escaper->escapeHtml(__('Price')) ?></span>
+                <span data-role="price">-</span>
+            </div>
+            <div class="col-start-2 md:col-start-auto">
+                <span class="mr-2 text-sm text-gray-600 md:hidden">
+                    <?= $escaper->escapeHtml(__('Subtotal')) ?>
+                </span>
+                <span class="font-semibold" data-role="subtotal">-</span>
+            </div>
+            <div class="col-start-2 md:col-start-auto">
+                <button type="button"
+                        class="btn p-2"
+                        data-role="remove-row"
+                        title="<?= $escaper->escapeHtmlAttr(__('Remove')) ?>"
+                        aria-label="<?= $escaper->escapeHtmlAttr(__('Remove')) ?>">
+                    <?= $lucideIcons->xHtml('', 18, 18, ['aria-hidden' => 'true']) ?>
+                </button>
+            </div>
+        </div>
+    </template>
+</div>
+<script>
+    (() => {
+        const MIN_SEARCH_LENGTH = 2;
+        const SEARCH_DELAY = 300;
+        const T = {
+            selectOptionsWarning: '<?= $escaper->escapeJs(__('Please select options for this product.')) ?>',
+            select: '<?= $escaper->escapeJs(__('-- Select --')) ?>',
+            fileUnsupported: '<?= $escaper->escapeJs(
+                __('This option requires a file upload and is not supported in Quick Order.')
+            ) ?>',
+            noResults: '<?= $escaper->escapeJs(__('No matching products found.')) ?>',
+            options: '<?= $escaper->escapeJs(__('Options')) ?>',
+            outOfStock: '<?= $escaper->escapeJs(__('Out of Stock')) ?>',
+            tierPrice: '<?= $escaper->escapeJs(__('Buy %1+ for %2 each')) ?>',
+            truncated: '<?= $escaper->escapeJs(
+                __('Only the first %1 rows were imported because the grid is limited to %1 rows.')
+            ) ?>',
+            csvImported: '<?= $escaper->escapeJs(__('Imported %1 product(s) from the CSV file.')) ?>',
+            csvFailed: '<?= $escaper->escapeJs(__('Something went wrong while uploading the CSV file.')) ?>',
+            skusAdded: '<?= $escaper->escapeJs(__('Added %1 product(s) from the SKU list.')) ?>',
+            skusFailed: '<?= $escaper->escapeJs(__('Something went wrong while adding the SKU list.')) ?>',
+            pendingOptions: '<?= $escaper->escapeJs(
+                __('Please select options for the highlighted products before continuing.')
+            ) ?>',
+            noItems: '<?= $escaper->escapeJs(__('Please select at least one product and quantity.')) ?>',
+            added: '<?= $escaper->escapeJs(__('The selected products were added to your cart.')) ?>',
+            addFailed: '<?= $escaper->escapeJs(__('Something went wrong while adding products to the cart.')) ?>',
+            unsupportedRequired: '<?= $escaper->escapeJs(
+                __('This product has a required option that Quick Order can\'t fill in (e.g. a file upload). '
+                    . 'Please add it from its product page instead.')
+            ) ?>',
+            requiredMissing: '<?= $escaper->escapeJs(__('Please select all required options.')) ?>',
+            unavailable: '<?= $escaper->escapeJs(__('That combination is currently unavailable.')) ?>',
+            optionsFailed: '<?= $escaper->escapeJs(__('Something went wrong while loading that selection.')) ?>'
+        };
+
+        const el = (tag, className, text) => {
+            const node = document.createElement(tag);
+            if (className) {
+                node.className = className;
+            }
+            if (text !== undefined && text !== null) {
+                node.textContent = text;
+            }
+            return node;
+        };
+
+        const getJson = (url, params) => {
+            const query = new URLSearchParams(params).toString();
+            return fetch(url + (url.indexOf('?') === -1 ? '?' : '&') + query, {
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+                credentials: 'same-origin'
+            }).then((response) => {
+                if (!response.ok) {
+                    throw new Error(String(response.status));
+                }
+                return response.json();
+            });
+        };
+
+        const postJson = (url, body) => fetch(url, {
+            method: 'POST',
+            body,
+            headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+            credentials: 'same-origin'
+        }).then((response) => {
+            if (!response.ok) {
+                throw new Error(String(response.status));
+            }
+            return response.json();
+        });
+
+        function mage2expertQuickOrder() {
+            let config = {};
+            let rows = [];
+            let activeRow = null;
+            let activeItem = null;
+
+            return {
+                init() {
+                    try {
+                        config = JSON.parse(this.$root.dataset.config || '{}');
+                    } catch (e) {
+                        config = {};
+                    }
+                    config.maxRows = parseInt(config.maxRows, 10) || 50;
+                    config.defaultRows = parseInt(config.defaultRows, 10) || 1;
+
+                    for (let i = 0; i < config.defaultRows; i++) {
+                        this.addRow();
+                    }
+                    this.recalcGrandTotal();
+                },
+
+                formKey() {
+                    return (window.hyva && hyva.getFormKey()) || config.formKey;
+                },
+
+                formatPrice(amount) {
+                    return hyva.formatPrice(amount);
+                },
+
+                // --- messages --------------------------------------------------------------------
+                showMessage(text, type) {
+                    const box = this.$refs.messages;
+                    box.replaceChildren();
+                    const message = el('div', 'message ' + (type === 'error' ? 'error' : 'success'));
+                    message.setAttribute('role', type === 'error' ? 'alert' : 'status');
+                    message.appendChild(el('span', '', text));
+                    box.appendChild(message);
+                },
+
+                clearMessages() {
+                    this.$refs.messages.replaceChildren();
+                },
+
+                // --- totals / state --------------------------------------------------------------
+                recalcGrandTotal() {
+                    const total = rows.reduce((sum, row) => sum + (row.product
+                        ? row.product.final_price * row.qty
+                        : 0), 0);
+                    this.$refs.grandTotal.textContent = this.formatPrice(total);
+                },
+
+                updateRowTotal(row) {
+                    row.qty = Math.max(0, parseFloat(row.qtyInput.value) || 0);
+                    row.subtotal.textContent = row.product
+                        ? this.formatPrice(row.product.final_price * row.qty)
+                        : '-';
+                    this.recalcGrandTotal();
+                },
+
+                hasPendingConfigurable() {
+                    return rows.some((row) => !!row.pendingConfigurable);
+                },
+
+                updateSubmitButtonsState() {
+                    const disabled = this.hasPendingConfigurable();
+                    this.$refs.addToCartButton.disabled = disabled;
+                    this.$refs.addToCartCheckoutButton.disabled = disabled;
+                },
+
+                updateAddRowState() {
+                    this.$refs.addRowButton.disabled = rows.length >= config.maxRows;
+                },
+
+                setQtyEnabled(row, enabled) {
+                    row.qtyInput.disabled = !enabled;
+                    row.qtyDecrease.disabled = !enabled;
+                    row.qtyIncrease.disabled = !enabled;
+                },
+
+                setThumb(row, item) {
+                    if (item && item.image) {
+                        row.thumb.src = item.image;
+                        row.thumb.alt = item.name;
+                        row.thumb.hidden = false;
+                    } else {
+                        row.thumb.removeAttribute('src');
+                        row.thumb.alt = '';
+                        row.thumb.hidden = true;
+                    }
+                },
+
+                // --- suggestions -----------------------------------------------------------------
+                hideSuggestions(row) {
+                    row.suggestions.replaceChildren();
+                    row.suggestions.hidden = true;
+                    row.input.setAttribute('aria-expanded', 'false');
+                    row.input.removeAttribute('aria-activedescendant');
+                    row.activeIndex = -1;
+                },
+
+                renderSuggestions(row, items) {
+                    row.suggestions.replaceChildren();
+                    row.items = items;
+                    row.activeIndex = -1;
+
+                    if (!items.length) {
+                        row.suggestions.appendChild(el('li', 'px-3 py-2 text-sm text-gray-600', T.noResults));
+                    }
+
+                    items.forEach((item, index) => {
+                        const li = el('li', 'flex cursor-pointer items-center gap-3 px-3 py-2 hover:bg-gray-100');
+                        li.id = 'quickorder-row-' + row.index + '-option-' + index;
+                        li.setAttribute('role', 'option');
+                        li.setAttribute('aria-selected', 'false');
+
+                        const thumb = el('span', 'flex h-10 w-10 shrink-0 items-center justify-center bg-gray-50');
+                        if (item.image) {
+                            const img = el('img', 'max-h-full max-w-full object-contain');
+                            img.src = item.image;
+                            img.alt = '';
+                            img.loading = 'lazy';
+                            thumb.appendChild(img);
+                        }
+                        li.appendChild(thumb);
+
+                        const info = el('span', 'flex min-w-0 flex-col');
+                        const name = el('span', 'font-medium', item.name);
+                        if (item.has_required_options) {
+                            name.appendChild(document.createTextNode(' '));
+                            name.appendChild(el('span', 'ml-1 rounded bg-gray-200 px-1.5 py-0.5 text-xs', T.options));
+                        }
+                        info.appendChild(name);
+
+                        const meta = el('span', 'flex flex-wrap gap-x-3 text-sm text-gray-600');
+                        meta.appendChild(el('span', '', item.sku));
+                        meta.appendChild(el('span', 'font-semibold text-gray-900', item.final_price_formatted));
+                        if (!item.in_stock) {
+                            meta.appendChild(el('span', 'text-red-700', T.outOfStock));
+                        }
+                        info.appendChild(meta);
+                        li.appendChild(info);
+
+                        <?php /* mousedown keeps focus in the input so blur doesn't close the list first */ ?>
+                        li.addEventListener('mousedown', (event) => event.preventDefault());
+                        li.addEventListener('click', () => this.chooseSuggestion(row, item));
+                        row.suggestions.appendChild(li);
+                    });
+
+                    row.suggestions.hidden = false;
+                    row.input.setAttribute('aria-expanded', 'true');
+                },
+
+                chooseSuggestion(row, item) {
+                    if (item.has_required_options) {
+                        this.setPendingConfigurable(row, item);
+                    } else {
+                        this.selectProduct(row, item);
+                    }
+                },
+
+                highlightSuggestion(row, index) {
+                    const options = Array.from(row.suggestions.querySelectorAll('[role="option"]'));
+                    if (!options.length) {
+                        return;
+                    }
+                    row.activeIndex = (index + options.length) % options.length;
+                    options.forEach((option, i) => {
+                        const active = i === row.activeIndex;
+                        option.setAttribute('aria-selected', active ? 'true' : 'false');
+                        option.classList.toggle('bg-gray-100', active);
+                    });
+                    row.input.setAttribute('aria-activedescendant', options[row.activeIndex].id);
+                    options[row.activeIndex].scrollIntoView({ block: 'nearest' });
+                },
+
+                onInputKeydown(row, event) {
+                    if (row.suggestions.hidden) {
+                        return;
+                    }
+                    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                        event.preventDefault();
+                        this.highlightSuggestion(row, row.activeIndex + (event.key === 'ArrowDown' ? 1 : -1));
+                    } else if (event.key === 'Enter' && row.activeIndex >= 0 && row.items[row.activeIndex]) {
+                        event.preventDefault();
+                        this.chooseSuggestion(row, row.items[row.activeIndex]);
+                    } else if (event.key === 'Escape') {
+                        this.hideSuggestions(row);
+                    }
+                },
+
+                search(row, term) {
+                    if (term.length < MIN_SEARCH_LENGTH) {
+                        this.hideSuggestions(row);
+                        return;
+                    }
+                    const requestId = ++row.searchRequest;
+                    getJson(config.searchUrl, { q: term })
+                        .then((response) => {
+                            if (requestId === row.searchRequest && document.activeElement === row.input) {
+                                this.renderSuggestions(row, response.items || []);
+                            }
+                        })
+                        .catch(() => {});
+                },
+
+                // --- product selection -----------------------------------------------------------
+                clearPendingConfigurable(row) {
+                    row.pendingConfigurable = null;
+                    row.pendingQty = null;
+                    row.selectOptionsButton.hidden = true;
+                    row.warning.hidden = true;
+                    row.warning.textContent = '';
+                    row.options.hidden = true;
+                    row.options.replaceChildren();
+                    row.price.hidden = false;
+                    row.element.classList.remove('mage2expert-quickorder-row--pending');
+                    this.updateSubmitButtonsState();
+                },
+
+                renderRowOptions(row, selectedOptions) {
+                    row.options.replaceChildren();
+                    if (!selectedOptions || !selectedOptions.length) {
+                        row.options.hidden = true;
+                        return;
+                    }
+                    selectedOptions.forEach((option) => {
+                        const span = el('span', '');
+                        span.appendChild(el('b', '', option.label + ': '));
+                        span.appendChild(document.createTextNode(option.value));
+                        row.options.appendChild(span);
+                    });
+                    row.options.hidden = false;
+                },
+
+                setPendingConfigurable(row, item, qty) {
+                    row.product = null;
+                    row.pendingConfigurable = item;
+                    row.pendingQty = qty || item.qty_increments || 1;
+                    row.input.value = item.name + ' (' + item.sku + ')';
+                    this.setThumb(row, item);
+
+                    row.price.hidden = true;
+                    row.options.hidden = true;
+                    row.options.replaceChildren();
+                    row.selectOptionsButton.hidden = false;
+                    row.warning.textContent = T.selectOptionsWarning;
+                    row.warning.hidden = false;
+                    row.element.classList.add('mage2expert-quickorder-row--pending');
+
+                    row.qtyInput.value = row.pendingQty;
+                    this.setQtyEnabled(row, false);
+
+                    this.hideSuggestions(row);
+                    this.updateRowTotal(row);
+                    this.updateSubmitButtonsState();
+                },
+
+                selectProduct(row, item, qty) {
+                    this.clearPendingConfigurable(row);
+                    row.product = item;
+                    row.input.value = item.name + ' (' + item.sku + ')';
+                    this.setThumb(row, item);
+
+                    row.price.replaceChildren();
+                    if (item.has_special_price) {
+                        row.price.appendChild(el('span', 'font-semibold text-red-700', item.final_price_formatted));
+                        row.price.appendChild(document.createTextNode(' '));
+                        row.price.appendChild(el('span', 'text-sm text-gray-500 line-through', item.price_formatted));
+                    } else {
+                        row.price.appendChild(el('span', '', item.final_price_formatted));
+                    }
+                    if (item.tier_prices && item.tier_prices.length) {
+                        row.price.appendChild(el(
+                            'div',
+                            'text-xs text-green-700',
+                            T.tierPrice.replace('%1', item.tier_prices[0].qty)
+                                .replace('%2', item.tier_prices[0].price_formatted)
+                        ));
+                    }
+                    if (!item.in_stock) {
+                        row.price.appendChild(el('div', 'text-xs font-semibold text-red-700', T.outOfStock));
+                    }
+
+                    row.qtyInput.value = qty || item.qty_increments || 1;
+                    this.setQtyEnabled(row, !!item.in_stock);
+                    this.renderRowOptions(row, item.selected_options);
+
+                    this.hideSuggestions(row);
+                    this.updateRowTotal(row);
+                    if (item.in_stock) {
+                        row.qtyInput.focus();
+                    }
+                },
+
+                stepQty(row, direction) {
+                    const step = row.product && row.product.qty_increments ? row.product.qty_increments : 1;
+                    const current = parseFloat(row.qtyInput.value) || 0;
+                    row.qtyInput.value = Math.max(0, current + direction * step);
+                    this.updateRowTotal(row);
+                },
+
+                // --- rows ------------------------------------------------------------------------
+                onAddRow() {
+                    const row = this.addRow();
+                    if (row) {
+                        row.input.focus();
+                    }
+                },
+
+                addRow() {
+                    if (rows.length >= config.maxRows) {
+                        return null;
+                    }
+
+                    const fragment = this.$refs.rowTemplate.content.cloneNode(true);
+                    const element = fragment.firstElementChild;
+                    const find = (role) => element.querySelector('[data-role="' + role + '"]');
+                    const row = {
+                        index: rows.length ? rows[rows.length - 1].index + 1 : 0,
+                        qty: 0,
+                        product: null,
+                        pendingConfigurable: null,
+                        pendingQty: null,
+                        items: [],
+                        activeIndex: -1,
+                        searchRequest: 0,
+                        searchTimer: null,
+                        element,
+                        input: find('product-input'),
+                        qtyInput: find('qty-input'),
+                        qtyDecrease: find('qty-decrease'),
+                        qtyIncrease: find('qty-increase'),
+                        price: find('price'),
+                        subtotal: find('subtotal'),
+                        suggestions: find('suggestions'),
+                        thumb: find('thumb-img'),
+                        selectOptionsButton: find('select-options'),
+                        warning: find('row-warning'),
+                        options: find('row-options')
+                    };
+                    row.suggestions.id = 'quickorder-row-' + row.index + '-suggestions';
+                    row.input.setAttribute('aria-controls', row.suggestions.id);
+
+                    row.input.addEventListener('input', () => {
+                        window.clearTimeout(row.searchTimer);
+                        row.searchTimer = window.setTimeout(() => {
+                            this.clearPendingConfigurable(row);
+                            row.product = null;
+                            this.setQtyEnabled(row, false);
+                            this.setThumb(row, null);
+                            row.price.textContent = '-';
+                            this.updateRowTotal(row);
+                            this.search(row, row.input.value.trim());
+                        }, SEARCH_DELAY);
+                    });
+                    row.input.addEventListener('keydown', (event) => this.onInputKeydown(row, event));
+                    row.input.addEventListener('blur', () => {
+                        window.setTimeout(() => this.hideSuggestions(row), 150);
+                    });
+                    row.selectOptionsButton.addEventListener('click', () => {
+                        if (row.pendingConfigurable) {
+                            this.openOptionsModal(row, row.pendingConfigurable);
+                        }
+                    });
+                    row.qtyInput.addEventListener('input', () => this.updateRowTotal(row));
+                    row.qtyInput.addEventListener('change', () => this.updateRowTotal(row));
+                    row.qtyDecrease.addEventListener('click', () => this.stepQty(row, -1));
+                    row.qtyIncrease.addEventListener('click', () => this.stepQty(row, 1));
+                    find('remove-row').addEventListener('click', () => this.removeRow(row));
+
+                    this.$refs.rows.appendChild(element);
+                    rows.push(row);
+                    this.updateAddRowState();
+
+                    return row;
+                },
+
+                removeRow(row) {
+                    row.element.remove();
+                    rows = rows.filter((candidate) => candidate !== row);
+                    if (!rows.length) {
+                        this.addRow();
+                    }
+                    this.recalcGrandTotal();
+                    this.updateAddRowState();
+                    this.updateSubmitButtonsState();
+                },
+
+                clearRows() {
+                    this.$refs.rows.replaceChildren();
+                    rows = [];
+                    for (let i = 0; i < config.defaultRows; i++) {
+                        this.addRow();
+                    }
+                    this.recalcGrandTotal();
+                    this.clearMessages();
+                    this.updateAddRowState();
+                    this.updateSubmitButtonsState();
+                },
+
+                // --- CSV / SKU list import -------------------------------------------------------
+                applyImportedItems(items) {
+                    let placed = 0;
+                    items.forEach((item) => {
+                        let row = rows.find((candidate) => !candidate.product && !candidate.pendingConfigurable);
+                        if (!row) {
+                            row = this.addRow();
+                        }
+                        if (!row) {
+                            return;
+                        }
+                        if (item.has_required_options) {
+                            this.setPendingConfigurable(row, item, item.qty);
+                        } else {
+                            this.selectProduct(row, item, item.qty);
+                        }
+                        placed++;
+                    });
+                    return placed;
+                },
+
+                handleBulkResolveResponse(response, successMessage) {
+                    const placed = this.applyImportedItems(response.items || []);
+                    const parts = [];
+                    if (placed) {
+                        parts.push(successMessage.replace('%1', placed));
+                    }
+                    if (response.truncated) {
+                        parts.push(T.truncated.replace(/%1/g, config.maxRows));
+                    }
+                    if (response.errors && response.errors.length) {
+                        parts.push(response.errors.map((error) => error.message).join(' '));
+                    }
+                    if (!parts.length && response.message) {
+                        parts.push(response.message);
+                    }
+                    if (parts.length) {
+                        this.showMessage(parts.join(' '), placed ? 'success' : 'error');
+                    }
+                },
+
+                onCsvSelected(event) {
+                    const input = event.target;
+                    const file = input.files && input.files[0];
+                    input.value = '';
+                    if (!file) {
+                        return;
+                    }
+                    const body = new FormData();
+                    body.append('form_key', this.formKey());
+                    body.append('csv_file', file);
+                    this.clearMessages();
+                    postJson(config.uploadUrl, body)
+                        .then((response) => this.handleBulkResolveResponse(response, T.csvImported))
+                        .catch(() => this.showMessage(T.csvFailed, 'error'));
+                },
+
+                addSkusFromText() {
+                    const textarea = this.$refs.skuTextarea;
+                    const skus = textarea.value.trim();
+                    if (!skus) {
+                        return;
+                    }
+                    this.clearMessages();
+                    postJson(config.resolveSkusUrl, new URLSearchParams({ form_key: this.formKey(), skus }))
+                        .then((response) => this.handleBulkResolveResponse(response, T.skusAdded))
+                        .catch(() => this.showMessage(T.skusFailed, 'error'));
+                    textarea.value = '';
+                },
+
+                downloadSampleCsv() {
+                    const blob = new Blob(['sku,qty\nSKU-0001,2\nSKU-0002,5\n'], { type: 'text/csv' });
+                    const url = window.URL.createObjectURL(blob);
+                    const link = el('a');
+                    link.href = url;
+                    link.download = 'quickorder-sample.csv';
+                    document.body.appendChild(link);
+                    link.click();
+                    link.remove();
+                    window.URL.revokeObjectURL(url);
+                },
+
+                // --- add to cart -----------------------------------------------------------------
+                collectItems() {
+                    return rows.filter((row) => row.product && row.qty > 0).map((row) => ({
+                        sku: row.product.cart_sku || row.product.sku,
+                        qty: row.qty,
+                        super_attribute: row.product.super_attribute || {},
+                        bundle_options: row.product.bundle_selections || {},
+                        custom_options: row.product.custom_option_values || {}
+                    }));
+                },
+
+                addToCart() {
+                    this.submitOrder(false);
+                },
+
+                addToCartAndCheckout() {
+                    this.submitOrder(true);
+                },
+
+                submitOrder(goToCheckout) {
+                    this.clearMessages();
+                    if (this.hasPendingConfigurable()) {
+                        this.showMessage(T.pendingOptions, 'error');
+                        return;
+                    }
+                    const items = this.collectItems();
+                    if (!items.length) {
+                        this.showMessage(T.noItems, 'error');
+                        return;
+                    }
+                    const body = new URLSearchParams({ form_key: this.formKey(), items: JSON.stringify(items) });
+                    postJson(config.addUrl, body)
+                        .then((response) => {
+                            if (response.errors && response.errors.length) {
+                                this.showMessage(response.errors.map((error) => error.message).join(' '), 'error');
+                            }
+                            if (!response.success) {
+                                return;
+                            }
+                            window.dispatchEvent(new CustomEvent('reload-customer-section-data'));
+                            if (goToCheckout) {
+                                window.location.href = config.checkoutUrl;
+                                return;
+                            }
+                            if (response.redirect_url) {
+                                window.location.href = response.redirect_url;
+                                return;
+                            }
+                            this.clearRows();
+                            this.showMessage(T.added, 'success');
+                        })
+                        .catch(() => this.showMessage(T.addFailed, 'error'));
+                },
+
+                // --- options modal ---------------------------------------------------------------
+                field(kind, label) {
+                    const wrapper = el('div', 'mage2expert-quickorder-option');
+                    wrapper.dataset.kind = kind;
+                    const fieldId = 'quickorder-option-' + Math.random().toString(36).slice(2);
+                    const labelEl = el('label', 'mb-1 block text-sm font-medium', label);
+                    labelEl.htmlFor = fieldId;
+                    wrapper.appendChild(labelEl);
+                    wrapper.fieldId = fieldId;
+                    return wrapper;
+                },
+
+                select(wrapper, multiple, withPlaceholder) {
+                    const select = el('select', multiple ? 'form-multiselect w-full' : 'form-select w-full');
+                    select.id = wrapper.fieldId;
+                    select.multiple = multiple;
+                    if (withPlaceholder) {
+                        const placeholder = el('option', '', T.select);
+                        placeholder.value = '';
+                        select.appendChild(placeholder);
+                    }
+                    return select;
+                },
+
+                option(value, text) {
+                    const option = el('option', '', text);
+                    option.value = value;
+                    return option;
+                },
+
+                renderModalOptions(item) {
+                    const container = this.$refs.modalOptions;
+                    container.replaceChildren();
+
+                    (item.configurable_options || []).forEach((attribute) => {
+                        const wrapper = this.field('configurable', attribute.label);
+                        const select = this.select(wrapper, false, true);
+                        select.dataset.attributeId = attribute.attribute_id;
+                        (attribute.values || []).forEach((value) => {
+                            select.appendChild(this.option(value.value_index, value.label));
+                        });
+                        wrapper.appendChild(select);
+                        container.appendChild(wrapper);
+                    });
+
+                    (item.bundle_options || []).forEach((bundleOption) => {
+                        const isMulti = bundleOption.type === 'checkbox' || bundleOption.type === 'multi';
+                        const wrapper = this.field(
+                            'bundle',
+                            bundleOption.title + (bundleOption.required ? ' *' : '')
+                        );
+                        const select = this.select(wrapper, isMulti, !isMulti);
+                        select.dataset.optionId = bundleOption.option_id;
+                        select.dataset.required = bundleOption.required ? '1' : '0';
+                        (bundleOption.selections || []).forEach((selection) => {
+                            select.appendChild(this.option(
+                                selection.selection_id,
+                                selection.name + ' (+' + selection.price_formatted + ')'
+                            ));
+                        });
+                        wrapper.appendChild(select);
+                        container.appendChild(wrapper);
+                    });
+
+                    (item.custom_options || []).forEach((customOption) => {
+                        const priceSuffix = customOption.price_formatted
+                            ? ' (+' + customOption.price_formatted + ')'
+                            : '';
+                        const wrapper = this.field(
+                            'custom',
+                            customOption.title + (customOption.required ? ' *' : '') + priceSuffix
+                        );
+                        const type = customOption.type;
+                        const isMulti = type === 'checkbox' || type === 'multiple';
+                        const isSelect = isMulti || type === 'drop_down' || type === 'radio';
+                        wrapper.dataset.optionId = customOption.option_id;
+                        wrapper.dataset.optionType = type;
+                        wrapper.dataset.required = customOption.required ? '1' : '0';
+
+                        if (!customOption.supported) {
+                            wrapper.dataset.unsupported = '1';
+                            wrapper.appendChild(el('div', 'text-sm text-red-700', T.fileUnsupported));
+                        } else if (type === 'area') {
+                            const textarea = el('textarea', 'form-textarea w-full');
+                            textarea.id = wrapper.fieldId;
+                            textarea.rows = 2;
+                            wrapper.appendChild(textarea);
+                        } else if (type === 'field') {
+                            const input = el('input', 'form-input w-full');
+                            input.id = wrapper.fieldId;
+                            input.type = 'text';
+                            wrapper.appendChild(input);
+                        } else if (isSelect) {
+                            const select = this.select(wrapper, isMulti, !isMulti);
+                            (customOption.values || []).forEach((value) => {
+                                const suffix = value.price_formatted ? ' (+' + value.price_formatted + ')' : '';
+                                select.appendChild(this.option(value.value_id, value.title + suffix));
+                            });
+                            wrapper.appendChild(select);
+                        } else if (type === 'date' || type === 'date_time' || type === 'time') {
+                            const parts = el('div', 'flex gap-2');
+                            if (type !== 'time') {
+                                const date = el('input', 'form-input');
+                                date.type = 'date';
+                                date.id = wrapper.fieldId;
+                                date.dataset.part = 'date';
+                                parts.appendChild(date);
+                            }
+                            if (type !== 'date') {
+                                const time = el('input', 'form-input');
+                                time.type = 'time';
+                                time.dataset.part = 'time';
+                                if (type === 'time') {
+                                    time.id = wrapper.fieldId;
+                                }
+                                parts.appendChild(time);
+                            }
+                            wrapper.appendChild(parts);
+                        }
+                        container.appendChild(wrapper);
+                    });
+                },
+
+                openOptionsModal(row, item) {
+                    activeRow = row;
+                    activeItem = item;
+                    this.$refs.modalProduct.textContent = item.name + ' (' + item.sku + ')';
+                    this.$refs.modalMessage.textContent = '';
+                    this.renderModalOptions(item);
+                    this.hideSuggestions(row);
+                    this.$refs.optionsModal.showModal();
+                    const first = this.$refs.modalOptions.querySelector('select, input, textarea');
+                    if (first) {
+                        first.focus();
+                    }
+                },
+
+                closeOptionsModal() {
+                    this.$refs.optionsModal.close();
+                },
+
+                onOptionsModalClosed() {
+                    <?php /* "close" fires asynchronously: only return focus if the row still needs options */ ?>
+                    if (activeRow && !activeRow.selectOptionsButton.hidden) {
+                        activeRow.selectOptionsButton.focus();
+                    }
+                },
+
+                selectedValues(select) {
+                    return Array.from(select.selectedOptions).map((option) => option.value).filter(Boolean);
+                },
+
+                readModalSelections() {
+                    const container = this.$refs.modalOptions;
+                    const attributes = {};
+                    const bundle = {};
+                    const custom = {};
+                    let complete = true;
+                    let unsupported = false;
+
+                    container.querySelectorAll('[data-kind="configurable"] select').forEach((select) => {
+                        if (!select.value) {
+                            complete = false;
+                            return;
+                        }
+                        attributes[select.dataset.attributeId] = select.value;
+                    });
+
+                    container.querySelectorAll('[data-kind="bundle"] select').forEach((select) => {
+                        const values = this.selectedValues(select);
+                        if (!values.length) {
+                            if (select.dataset.required === '1') {
+                                complete = false;
+                            }
+                            return;
+                        }
+                        bundle[select.dataset.optionId] = select.multiple ? values : values[0];
+                    });
+
+                    container.querySelectorAll('[data-kind="custom"]').forEach((wrapper) => {
+                        const optionId = wrapper.dataset.optionId;
+                        const required = wrapper.dataset.required === '1';
+                        const type = wrapper.dataset.optionType;
+
+                        if (wrapper.dataset.unsupported) {
+                            if (required) {
+                                unsupported = true;
+                            }
+                            return;
+                        }
+
+                        if (type === 'date' || type === 'date_time' || type === 'time') {
+                            const date = wrapper.querySelector('[data-part="date"]');
+                            const time = wrapper.querySelector('[data-part="time"]');
+                            const dateVal = date ? date.value : '';
+                            const timeVal = time ? time.value : '';
+                            if (!dateVal && !timeVal) {
+                                if (required) {
+                                    complete = false;
+                                }
+                                return;
+                            }
+                            custom[optionId] = { date: dateVal, time: timeVal };
+                            return;
+                        }
+
+                        const select = wrapper.querySelector('select');
+                        if (select) {
+                            const values = this.selectedValues(select);
+                            if (!values.length) {
+                                if (required) {
+                                    complete = false;
+                                }
+                                return;
+                            }
+                            custom[optionId] = select.multiple ? values : values[0];
+                            return;
+                        }
+
+                        const text = wrapper.querySelector('input, textarea');
+                        const textVal = text ? text.value.trim() : '';
+                        if (!textVal) {
+                            if (required) {
+                                complete = false;
+                            }
+                            return;
+                        }
+                        custom[optionId] = textVal;
+                    });
+
+                    if (unsupported) {
+                        return { selections: null, unsupported: true };
+                    }
+                    return {
+                        selections: complete ? { attributes, bundle, custom } : null,
+                        unsupported: false
+                    };
+                },
+
+                acceptOptions() {
+                    const message = this.$refs.modalMessage;
+                    const result = this.readModalSelections();
+                    if (result.unsupported) {
+                        message.textContent = T.unsupportedRequired;
+                        return;
+                    }
+                    if (result.selections === null) {
+                        message.textContent = T.requiredMissing;
+                        return;
+                    }
+                    getJson(config.resolveOptionsUrl, {
+                        id: activeItem.id,
+                        selections: JSON.stringify(result.selections)
+                    }).then((response) => {
+                        if (!response.item) {
+                            message.textContent = response.message || T.unavailable;
+                            return;
+                        }
+                        const row = activeRow;
+                        this.closeOptionsModal();
+                        this.selectProduct(row, response.item, row.pendingQty);
+                    }).catch(() => {
+                        message.textContent = T.optionsFailed;
+                    });
+                }
+            };
+        }
+
+        window.addEventListener('alpine:init', () => Alpine.data('mage2expertQuickOrder', mage2expertQuickOrder), {
+            once: true
+        });
+    })();
+</script>
+<?php $hyvaCsp->registerInlineScript() ?>

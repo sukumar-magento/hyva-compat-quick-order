@@ -1,0 +1,14 @@
+@source "../templates";
+
+/* Mage2Expert Quick Order – Hyvä styles */
+.mage2expert-quickorder-row--pending {
+    background-color: #fffbeb;
+}
+
+.mage2expert-quickorder-modal::backdrop {
+    background: rgb(0 0 0 / 0.5);
+}
+
+.mage2expert-quickorder-modal {
+    margin: auto;
+}
